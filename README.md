@@ -1,1 +1,49 @@
 # test_android_sdl3
+
+A small SDL3 app for Android, written in C++26 and built into an APK by GitHub Actions.
+
+- **SDL3**: window, renderer, input, and the main loop (`SDL_MAIN_USE_CALLBACKS`)
+- **SDL3_image**: loads an animated PNG (APNG) with `IMG_LoadAnimation`
+- **SDL3_mixer**: plays looping background music, plus a sound effect on every tap
+- **SDL3_ttf**: renders the on-screen HUD text
+
+The app shows a rotating APNG spinner. Tap the screen to get a particle burst and a sound. The HUD shows live stats.
+
+## C++26 features used (`src/main.cpp`)
+
+| Feature | Where |
+|---|---|
+| `std::inplace_vector` | Animation frames, particles, status strings and HUD textures, all with fixed capacity. When the particle container is full, `try_push_back` drops new particles. |
+| `std::views::concat` | Joins the constant title lines with the dynamic status lines for the HUD. Also joins the frame textures and HUD textures into one cleanup loop. |
+| `template for` | Expands over a `std::tuple` of library types to init and quit SDL/IMG/MIX/TTF. Also destructures the `AppConfig` aggregate to log each field, and walks a heterogeneous brace list to build the stats line. |
+
+## Toolchain
+
+No released Android NDK supports these features yet, so CI does the following (see `.github/workflows/android.yml`):
+
+1. Installs **LLVM 23** from apt.llvm.org on `ubuntu-26.04`.
+2. Patches NDK r28 (`ci/patch-ndk.sh`). Its `clang`/`clang++` become wrappers that run `clang-23` against the NDK sysroot. The NDK's Android runtime libraries (compiler-rt builtins, libunwind) are copied into clang-23's resource directory.
+3. Builds **libc++ 23** + libc++abi for Android from llvm-project (`ci/build-libcxx.sh`). It installs them into the NDK sysroot in place of the bundled libc++ (`ci/install-libcxx.sh`). The result is cached between runs.
+4. Runs a quick compile/link smoke test of the C++26 features (`ci/smoke-test.sh`).
+5. Builds the APK with Gradle/AGP as usual, using `ANDROID_STL=c++_static`.
+
+Feature status as of LLVM 23:
+
+- `template for` (P1306): Clang 23 supports it partially. Destructuring over tuples/aggregates and enumerating over brace lists work, and those are the forms this app uses. Iterating over constexpr ranges is not supported yet.
+- `std::views::concat` (P2542): libc++ has it since 23.
+- `std::inplace_vector` (P0843): **libc++ has not implemented it yet.** `src/compat/inplace_vector.hpp` uses the real `<inplace_vector>` when `__cpp_lib_inplace_vector` is defined (e.g. libstdc++ 16). Otherwise it provides a polyfill with the standard name and interface. The HUD shows which one is active.
+
+## Getting the APK
+
+Each push runs the **Android APK** workflow. Download the `sdl3-cpp26-demo-apk` artifact from the run page and unzip it to get `app-release.apk`, then install it on your phone. The APK is arm64-v8a and needs Android 8.0 (API 26) or newer.
+
+The APK is signed with the CI runner's throwaway debug key. Each run uses a different key, so uninstall the previous build before installing a new one.
+
+## Building locally (optional)
+
+```sh
+scripts/fetch-deps.sh                 # clones SDL3 + satellites into external/
+python3 scripts/gen_assets.py         # writes APNG/WAV/font into android/app/src/main/assets
+```
+
+Then build the Android project in `android/` with Gradle. A stock NDK clang will reject `template for`, so the NDK must first be patched as described above.

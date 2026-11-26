@@ -1,0 +1,111 @@
+name: Android APK
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Upstream LLVM used instead of the NDK's bundled clang (needed for `template for`
+  # and libc++'s std::views::concat).
+  LLVM_MAJOR: "23"
+  NDK_VERSION: "28.2.13676358"
+  CMAKE_SDK_VERSION: "3.22.1"
+  ANDROID_API: "26"
+  # Space separated; supported: arm64-v8a armeabi-v7a x86_64 x86
+  ABIS: "arm64-v8a"
+
+jobs:
+  apk:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.12"
+
+      - name: Install LLVM ${{ env.LLVM_MAJOR }} (apt.llvm.org)
+        id: llvm
+        run: bash ci/install-llvm.sh "$LLVM_MAJOR"
+
+      - name: Install Android NDK and CMake
+        run: |
+          sdkmanager --install "ndk;${NDK_VERSION}" "cmake;${CMAKE_SDK_VERSION}" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+          echo "ANDROID_NDK_DIR=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Patch NDK to use clang ${{ steps.llvm.outputs.version }}
+        run: bash ci/patch-ndk.sh "$ANDROID_NDK_DIR" "$LLVM_MAJOR"
+
+      - name: Cache libc++ build
+        id: libcxx-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/libcxx-install
+          key: libcxx-${{ steps.llvm.outputs.version }}-ndk${{ env.NDK_VERSION }}-api${{ env.ANDROID_API }}-${{ env.ABIS }}-${{ hashFiles('ci/build-libcxx.sh') }}
+
+      - name: Fetch llvm-project runtimes sources
+        if: steps.libcxx-cache.outputs.cache-hit != 'true'
+        run: |
+          VERSION="${{ steps.llvm.outputs.version }}"
+          SRC="$RUNNER_TEMP/llvm-project"
+          clone() {
+            git clone --depth 1 --filter=blob:none --sparse --branch "$1" \
+              https://github.com/llvm/llvm-project.git "$SRC"
+          }
+          # Prefer the exact tag of the installed clang; apt snapshots can be ahead of it.
+          clone "llvmorg-${VERSION}" || { rm -rf "$SRC"; clone "release/${LLVM_MAJOR}.x"; }
+          git -C "$SRC" sparse-checkout set \
+            runtimes cmake llvm/cmake llvm/utils/lit llvm/utils/llvm-lit \
+            libcxx libcxxabi libunwind libc third-party
+          git -C "$SRC" log -1 --format='llvm-project %H (%cd)'
+
+      - name: Build libc++ for Android
+        if: steps.libcxx-cache.outputs.cache-hit != 'true'
+        run: |
+          bash ci/build-libcxx.sh "$ANDROID_NDK_DIR" "$RUNNER_TEMP/llvm-project" \
+            "$RUNNER_TEMP/libcxx-install" "$ANDROID_API" $ABIS
+
+      - name: Install libc++ into the NDK sysroot
+        run: bash ci/install-libcxx.sh "$ANDROID_NDK_DIR" "$RUNNER_TEMP/libcxx-install" $ABIS
+
+      - name: Toolchain smoke test (C++26 features)
+        run: bash ci/smoke-test.sh "$ANDROID_NDK_DIR" "$ANDROID_API" $ABIS
+
+      - name: Fetch SDL3, SDL3_image, SDL3_mixer, SDL3_ttf
+        run: bash scripts/fetch-deps.sh
+
+      - name: Generate assets (APNG, WAV, font)
+        run: python3 scripts/gen_assets.py
+
+      - name: Build APK
+        working-directory: android
+        run: |
+          gradle --no-daemon --stacktrace assembleRelease \
+            -PndkVersion="$NDK_VERSION" \
+            -PminSdk="$ANDROID_API" \
+            -Pabis="$(echo $ABIS | tr ' ' ',')"
+
+      - name: Show APK contents
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          ls -la "$APK"
+          unzip -l "$APK" | grep -E 'lib/|assets/'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdl3-cpp26-demo-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
