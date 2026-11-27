@@ -98,6 +98,9 @@ jobs:
       - name: Generate assets (APNG, WAV, font)
         run: bash ci/run-logged.sh "assets" python3 scripts/gen_assets.py
 
+      - name: C++26 probe matrix (diagnostic, never fails)
+        run: bash ci/probe-matrix.sh "$ANDROID_NDK_DIR" "$ANDROID_API"
+
       - name: Build APK
         working-directory: android
         run: |

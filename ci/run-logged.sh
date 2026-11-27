@@ -35,7 +35,12 @@ annotate() {
 ERRORS="$(grep -nE '(^|[^A-Za-z])(error|Error|ERROR|FAILED|fatal|undefined reference|undefined symbol|not found|No such file)' "$LOG" |
     grep -vE '^[0-9]+:-- ' | awk '!seen[$0]++' | head -n 60)"
 TAIL="$(tail -n 80 "$LOG")"
+# Compiler crashes: the "Stack dump:" section names the source location and the stage.
+CRASH="$(grep -n -A 22 -E '^Stack dump:|PLEASE submit a bug report' "$LOG" | head -n 50)"
 
+if [[ -n "$CRASH" ]]; then
+    annotate "$TITLE: compiler crash" "$CRASH"
+fi
 annotate "$TITLE: error lines" "${ERRORS:-<no lines matched>}"
 annotate "$TITLE: last 80 lines" "$TAIL"
 exit "$STATUS"
