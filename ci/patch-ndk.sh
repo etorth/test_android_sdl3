@@ -73,7 +73,7 @@ echo "NDK clang after patching:"
 # --- 3. quick link test: a C executable and a C shared library ------------------------------
 TEST_DIR="$(mktemp -d)"
 printf '#include <stdio.h>\nint main(void) { puts("hi"); return 0; }\n' >"$TEST_DIR/t.c"
-for target in aarch64-linux-android26 x86_64-linux-android26; do
+for target in aarch64-linux-android26 armv7a-linux-androideabi26 x86_64-linux-android26; do
     echo "Link test for $target"
     "$TC/bin/clang" --target="$target" -Wl,--fatal-warnings "$TEST_DIR/t.c" -o "$TEST_DIR/t-$target"
     "$TC/bin/clang" --target="$target" -Wl,--fatal-warnings -Wl,--no-undefined -fPIC -shared \

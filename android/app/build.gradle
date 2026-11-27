@@ -3,7 +3,7 @@ plugins {
 }
 
 // Overridable from the command line, e.g. -Pabis=arm64-v8a,x86_64 -PminSdk=26 -PndkVersion=...
-def abiList = (project.findProperty('abis') ?: 'arm64-v8a').toString().split(',').collect { it.trim() }
+def abiList = (project.findProperty('abis') ?: 'arm64-v8a,armeabi-v7a').toString().split(',').collect { it.trim() }
 def minApi = (project.findProperty('minSdk') ?: '26').toString().toInteger()
 
 android {
