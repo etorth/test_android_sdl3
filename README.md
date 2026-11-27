@@ -36,7 +36,9 @@ Feature status as of LLVM 23:
 
 ## Getting the APK
 
-Each push runs the **Android APK** workflow. Download the `sdl3-cpp26-demo-apk` artifact from the run page and unzip it to get `app-release.apk`, then install it on your phone. The APK is arm64-v8a and needs Android 8.0 (API 26) or newer.
+Every successful push to `main` publishes the APK as the **`latest` release**. The previous `latest` release and tag are replaced each time. Download `sdl3-cpp26-demo-<sha>.apk` from the repository's Releases page, or from your phone's browser at `https://github.com/<owner>/<repo>/releases/latest`, and install it. The APK is arm64-v8a and needs Android 8.0 (API 26) or newer.
+
+Pushes to other branches and pull requests also build the APK but don't publish it. Get it from the `sdl3-cpp26-demo-apk` artifact on the workflow run page.
 
 The APK is signed with the CI runner's throwaway debug key. Each run uses a different key, so uninstall the previous build before installing a new one.
 
