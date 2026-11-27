@@ -44,7 +44,10 @@ for arg in "$@"; do
     esac
 done
 if [ "$link" = 1 ]; then
-    exec "@TARGET@" --sysroot="@SYSROOT@" -fuse-ld=lld "$@"
+    # Android links against compiler-rt + LLVM libunwind (what the NDK's own clang uses by
+    # default). Distro builds of clang default to libgcc, which does not exist for Android.
+    exec "@TARGET@" --sysroot="@SYSROOT@" -fuse-ld=lld -rtlib=compiler-rt --unwindlib=libunwind \
+        -Qunused-arguments "$@"
 fi
 exec "@TARGET@" --sysroot="@SYSROOT@" "$@"
 EOF
@@ -66,3 +69,15 @@ find "$RESOURCE_DIR/lib" \( -name 'libclang_rt.builtins*android*' -o -name 'libu
 echo "NDK clang after patching:"
 "$TC/bin/clang" --version | head -n1
 "$TC/bin/clang++" --version | head -n1
+
+# --- 3. quick link test: a C executable and a C shared library ------------------------------
+TEST_DIR="$(mktemp -d)"
+printf '#include <stdio.h>\nint main(void) { puts("hi"); return 0; }\n' >"$TEST_DIR/t.c"
+for target in aarch64-linux-android26 x86_64-linux-android26; do
+    echo "Link test for $target"
+    "$TC/bin/clang" --target="$target" -Wl,--fatal-warnings "$TEST_DIR/t.c" -o "$TEST_DIR/t-$target"
+    "$TC/bin/clang" --target="$target" -Wl,--fatal-warnings -Wl,--no-undefined -fPIC -shared \
+        "$TEST_DIR/t.c" -o "$TEST_DIR/libt-$target.so"
+done
+rm -rf "$TEST_DIR"
+echo "Patched NDK links C programs."

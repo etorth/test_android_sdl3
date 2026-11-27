@@ -51,14 +51,14 @@ jobs:
           echo "ANDROID_NDK_DIR=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
 
       - name: Patch NDK to use clang ${{ steps.llvm.outputs.version }}
-        run: bash ci/patch-ndk.sh "$ANDROID_NDK_DIR" "$LLVM_MAJOR"
+        run: bash ci/run-logged.sh "patch NDK" bash ci/patch-ndk.sh "$ANDROID_NDK_DIR" "$LLVM_MAJOR"
 
       - name: Cache libc++ build
         id: libcxx-cache
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/libcxx-install
-          key: libcxx-${{ steps.llvm.outputs.version }}-ndk${{ env.NDK_VERSION }}-api${{ env.ANDROID_API }}-${{ env.ABIS }}-${{ hashFiles('ci/build-libcxx.sh') }}
+          key: libcxx-${{ steps.llvm.outputs.version }}-ndk${{ env.NDK_VERSION }}-api${{ env.ANDROID_API }}-${{ env.ABIS }}-${{ hashFiles('ci/build-libcxx.sh', 'ci/patch-ndk.sh') }}
 
       - name: Fetch llvm-project runtimes sources
         if: steps.libcxx-cache.outputs.cache-hit != 'true'
