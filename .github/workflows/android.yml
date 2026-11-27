@@ -79,25 +79,29 @@ jobs:
       - name: Build libc++ for Android
         if: steps.libcxx-cache.outputs.cache-hit != 'true'
         run: |
-          bash ci/build-libcxx.sh "$ANDROID_NDK_DIR" "$RUNNER_TEMP/llvm-project" \
-            "$RUNNER_TEMP/libcxx-install" "$ANDROID_API" $ABIS
+          bash ci/run-logged.sh "libc++ build" bash ci/build-libcxx.sh "$ANDROID_NDK_DIR" \
+            "$RUNNER_TEMP/llvm-project" "$RUNNER_TEMP/libcxx-install" "$ANDROID_API" $ABIS
 
       - name: Install libc++ into the NDK sysroot
-        run: bash ci/install-libcxx.sh "$ANDROID_NDK_DIR" "$RUNNER_TEMP/libcxx-install" $ABIS
+        run: |
+          bash ci/run-logged.sh "libc++ install" \
+            bash ci/install-libcxx.sh "$ANDROID_NDK_DIR" "$RUNNER_TEMP/libcxx-install" $ABIS
 
       - name: Toolchain smoke test (C++26 features)
-        run: bash ci/smoke-test.sh "$ANDROID_NDK_DIR" "$ANDROID_API" $ABIS
+        run: |
+          bash ci/run-logged.sh "smoke test" \
+            bash ci/smoke-test.sh "$ANDROID_NDK_DIR" "$ANDROID_API" $ABIS
 
       - name: Fetch SDL3, SDL3_image, SDL3_mixer, SDL3_ttf
-        run: bash scripts/fetch-deps.sh
+        run: bash ci/run-logged.sh "fetch deps" bash scripts/fetch-deps.sh
 
       - name: Generate assets (APNG, WAV, font)
-        run: python3 scripts/gen_assets.py
+        run: bash ci/run-logged.sh "assets" python3 scripts/gen_assets.py
 
       - name: Build APK
         working-directory: android
         run: |
-          gradle --no-daemon --stacktrace assembleRelease \
+          bash ../ci/run-logged.sh "gradle" gradle --no-daemon --stacktrace assembleRelease \
             -PndkVersion="$NDK_VERSION" \
             -PminSdk="$ANDROID_API" \
             -Pabis="$(echo $ABIS | tr ' ' ',')"

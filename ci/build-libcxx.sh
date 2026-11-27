@@ -15,10 +15,23 @@ shift 4
 
 BUILD_ROOT="${RUNNER_TEMP:-/tmp}/libcxx-build"
 
+# On a configure failure, show the end of CMake's configure log, which holds the compiler
+# and linker output of failed checks.
+dump_configure_log() {
+    local b="$1" f
+    for f in "$b/CMakeFiles/CMakeConfigureLog.yaml" "$b/CMakeFiles/CMakeError.log"; do
+        if [[ -f "$f" ]]; then
+            echo "===== tail of $f ====="
+            tail -n 120 "$f"
+        fi
+    done
+}
+
 for ABI in "$@"; do
     echo "::group::libc++ for $ABI (android-$API)"
     B="$BUILD_ROOT/$ABI"
     rm -rf "$B"
+    trap 'dump_configure_log "$B"' ERR
     cmake -G Ninja -S "$SRC/runtimes" -B "$B" \
         -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
         -DANDROID_ABI="$ABI" \
@@ -46,7 +59,8 @@ for ABI in "$@"; do
         -DLIBCXXABI_USE_LLVM_UNWINDER=OFF \
         -DLIBCXXABI_USE_COMPILER_RT=ON \
         -DLIBCXXABI_INCLUDE_TESTS=OFF
-    cmake --build "$B"
+    trap - ERR
+    cmake --build "$B" -- -k 0
     cmake --install "$B"
     echo "::endgroup::"
     ls -la "$OUT/$ABI/lib"
