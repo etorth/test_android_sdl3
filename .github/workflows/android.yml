@@ -24,14 +24,12 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
-
-      - uses: android-actions/setup-android@v3
 
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -41,10 +39,16 @@ jobs:
         id: llvm
         run: bash ci/install-llvm.sh "$LLVM_MAJOR"
 
-      - name: Install Android NDK and CMake
+      - name: Install Android SDK packages (NDK, CMake, platform)
         run: |
-          sdkmanager --install "ndk;${NDK_VERSION}" "cmake;${CMAKE_SDK_VERSION}" "platforms;android-35" "build-tools;35.0.0" > /dev/null
-          echo "ANDROID_NDK_DIR=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          bash ci/setup-android-sdk.sh "ndk;${NDK_VERSION}" "cmake;${CMAKE_SDK_VERSION}" \
+            "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+
+      - name: Locate NDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          test -d "$ANDROID_HOME/ndk/$NDK_VERSION"
+          echo "ANDROID_NDK_DIR=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
 
       - name: Patch NDK to use clang ${{ steps.llvm.outputs.version }}
         run: bash ci/patch-ndk.sh "$ANDROID_NDK_DIR" "$LLVM_MAJOR"
