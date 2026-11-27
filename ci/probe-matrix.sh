@@ -26,14 +26,14 @@ SOURCES=("$ROOT"/ci/probes/*.cpp "$ROOT/src/main.cpp")
 
 escape() { sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk 'BEGIN { ORS = "%0A" } { print }'; }
 
-TABLE="$(printf '%-28s' 'source')"
+TABLE="$(printf '%-34s' 'source')"
 for flags in "${FLAGSETS[@]}"; do TABLE+="$(printf ' | %-13s' "$flags")"; done
 TABLE+=$'\n'
 CRASHES=""
 
 for src in "${SOURCES[@]}"; do
     name="$(basename "$src")"
-    TABLE+="$(printf '%-28s' "$name")"
+    TABLE+="$(printf '%-34s' "$name")"
     for flags in "${FLAGSETS[@]}"; do
         tag="${name%.cpp}_$(printf '%s' "$flags" | tr -c 'A-Za-z0-9' '_')"
         log="$OUT/$tag.log"

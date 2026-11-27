@@ -15,7 +15,7 @@ The app shows a rotating APNG spinner. Tap the screen to get a particle burst an
 |---|---|
 | `std::inplace_vector` | Animation frames, particles, status strings and HUD textures, all with fixed capacity. When the particle container is full, `try_push_back` drops new particles. |
 | `std::views::concat` | Joins the constant title lines with the dynamic status lines for the HUD. Also joins the frame textures and HUD textures into one cleanup loop. |
-| `template for` | Expands over a `std::tuple` of library types to init and quit SDL/IMG/MIX/TTF. Also destructures the `AppConfig` aggregate to log each field, and walks a heterogeneous brace list to build the stats line. |
+| `template for` | Expands over a `std::tuple` of library types to init and quit SDL/IMG/MIX/TTF. Also destructures the `AppConfig` aggregate to log each field, and walks a tuple of heterogeneous `(label, value)` pairs to build the stats line. |
 
 ## Toolchain
 
@@ -24,12 +24,13 @@ No released Android NDK supports these features yet, so CI does the following (s
 1. Installs **LLVM 23** from apt.llvm.org on `ubuntu-26.04`.
 2. Patches NDK r28 (`ci/patch-ndk.sh`). Its `clang`/`clang++` become wrappers that run `clang-23` against the NDK sysroot. The NDK's Android runtime libraries (compiler-rt builtins, libunwind) are copied into clang-23's resource directory.
 3. Builds **libc++ 23** + libc++abi for Android from llvm-project (`ci/build-libcxx.sh`). It installs them into the NDK sysroot in place of the bundled libc++ (`ci/install-libcxx.sh`). The result is cached between runs.
-4. Runs a quick compile/link smoke test of the C++26 features (`ci/smoke-test.sh`).
+4. Runs a quick compile/link smoke test of the C++26 features (`ci/smoke-test.sh`). A diagnostic step then compiles each construct in `ci/probes/` plus `src/main.cpp` with several flag sets (`ci/probe-matrix.sh`).
+   CI steps report failures as GitHub annotations (`ci/run-logged.sh`).
 5. Builds the APK with Gradle/AGP as usual, using `ANDROID_STL=c++_static`.
 
 Feature status as of LLVM 23:
 
-- `template for` (P1306): Clang 23 supports it partially. Destructuring over tuples/aggregates and enumerating over brace lists work, and those are the forms this app uses. Iterating over constexpr ranges is not supported yet.
+- `template for` (P1306): Clang 23 supports it partially. Destructuring over tuples and aggregates works, and that is the form this app uses. Iterating over constexpr ranges is not supported yet. Clang 23.1.6 also **crashes** on a brace list of class prvalues bound to `const auto&`, e.g. `template for (const auto& p : {std::pair{"a", 1}, std::pair{"b", 2.0}})`. `ci/probes/` has one file per form, and the CI's "C++26 probe matrix" step reports which forms compile.
 - `std::views::concat` (P2542): libc++ has it since 23.
 - `std::inplace_vector` (P0843): **libc++ has not implemented it yet.** `src/compat/inplace_vector.hpp` uses the real `<inplace_vector>` when `__cpp_lib_inplace_vector` is defined (e.g. libstdc++ 16). Otherwise it provides a polyfill with the standard name and interface. The HUD shows which one is active.
 

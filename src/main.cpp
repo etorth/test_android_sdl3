@@ -12,8 +12,8 @@
 //   * std::views::concat  - joins the static title lines with the dynamic status lines, and
 //                           joins frame and HUD textures for cleanup.
 //   * template for        - expansion statements over a tuple of library types (init/quit),
-//                           over an aggregate (logs every config field), and over a
-//                           heterogeneous brace list (the stats line).
+//                           over an aggregate (logs every config field), and over a tuple
+//                           of heterogeneous (label, value) pairs (the stats line).
 
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL.h>
@@ -190,13 +190,17 @@ void log_config(const AppConfig& cfg)
 
 // The values have different types (int, std::size_t, std::string_view). Each one gets its
 // own instantiation of the loop body.
+//
+// Note: the brace-list form `template for (const auto& item : {std::pair{...}, ...})`
+// crashes clang 23.1.6 (Sema::ActOnCXXExpansionStmtPattern), so the pairs go in a tuple.
 std::string stats_line(const AppState& s)
 {
+    const std::tuple items{std::pair{"fps", s.fps},
+                           std::pair{"taps", s.taps},
+                           std::pair{"frame", s.current_frame},
+                           std::pair{"audio", std::string_view{s.mixer ? "on" : "off"}}};
     std::string line;
-    template for (const auto& item : {std::pair{"fps", s.fps},
-                                      std::pair{"taps", s.taps},
-                                      std::pair{"frame", s.current_frame},
-                                      std::pair{"audio", std::string_view{s.mixer ? "on" : "off"}}}) {
+    template for (const auto& item : items) {
         if (!line.empty()) {
             line += "   ";
         }
