@@ -191,8 +191,9 @@ void log_config(const AppConfig& cfg)
 // The values have different types (int, std::size_t, std::string_view). Each one gets its
 // own instantiation of the loop body.
 //
-// Note: the brace-list form `template for (const auto& item : {std::pair{...}, ...})`
-// crashes clang 23.1.6 (Sema::ActOnCXXExpansionStmtPattern), so the pairs go in a tuple.
+// Note: a brace list of class objects, `template for (auto item : {std::pair{...}, ...})`
+// (by value or const&), crashes clang 23.1.6 in Sema::ActOnCXXExpansionStmtPattern, so the
+// pairs go in a tuple.
 std::string stats_line(const AppState& s)
 {
     const std::tuple items{std::pair{"fps", s.fps},

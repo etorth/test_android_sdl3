@@ -30,7 +30,7 @@ No released Android NDK supports these features yet, so CI does the following (s
 
 Feature status as of LLVM 23:
 
-- `template for` (P1306): Clang 23 supports it partially. Destructuring over tuples and aggregates works, and that is the form this app uses. Iterating over constexpr ranges is not supported yet. Clang 23.1.6 also **crashes** on a brace list of class prvalues bound to `const auto&`, e.g. `template for (const auto& p : {std::pair{"a", 1}, std::pair{"b", 2.0}})`. `ci/probes/` has one file per form, and the CI's "C++26 probe matrix" step reports which forms compile.
+- `template for` (P1306): Clang 23 supports it partially. Destructuring over tuples and aggregates works, and that is the form this app uses. Iterating over constexpr ranges is not supported yet. Clang 23.1.6 also **crashes** on a brace list of class-type objects, whether the loop variable is `auto` or `const auto&`, e.g. `template for (auto p : {std::pair{"a", 1}, std::pair{"b", 2.0}})`. Brace lists of scalars (`{a, b, c}`) work. `ci/probes/` has one file per form, and the CI's "C++26 probe matrix" step reports which forms compile.
 - `std::views::concat` (P2542): libc++ has it since 23.
 - `std::inplace_vector` (P0843): **libc++ has not implemented it yet.** `src/compat/inplace_vector.hpp` uses the real `<inplace_vector>` when `__cpp_lib_inplace_vector` is defined (e.g. libstdc++ 16). Otherwise it provides a polyfill with the standard name and interface. The HUD shows which one is active.
 
