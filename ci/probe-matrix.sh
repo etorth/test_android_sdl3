@@ -19,10 +19,11 @@ BASE=(--target="aarch64-none-linux-android$API" -std=c++2c -fPIC -DANDROID -DNDE
       -no-canonical-prefixes -D_FORTIFY_SOURCE=2 -Wall -Wextra
       -I"$ROOT/src"
       -I"$ROOT/external/SDL/include" -I"$ROOT/external/SDL_image/include"
-      -I"$ROOT/external/SDL_mixer/include" -I"$ROOT/external/SDL_ttf/include")
+      -I"$ROOT/external/SDL_mixer/include" -I"$ROOT/external/SDL_ttf/include"
+      -I"$ROOT/external/quill/include" -Wno-gnu-zero-variadic-macro-arguments)
 
 FLAGSETS=("-fsyntax-only" "-O0" "-O2" "-O0 -g" "-O2 -g")
-SOURCES=("$ROOT"/ci/probes/*.cpp "$ROOT/src/main.cpp")
+SOURCES=("$ROOT"/ci/probes/*.cpp "$ROOT/src/main.cpp" "$ROOT/src/logging.cpp")
 
 escape() { sed -e 's/%/%25/g' -e 's/\r/%0D/g' | awk 'BEGIN { ORS = "%0A" } { print }'; }
 

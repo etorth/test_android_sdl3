@@ -3,7 +3,7 @@ project(sdl3_cpp26_demo LANGUAGES C CXX)
 
 # Dependencies are cloned into external/ by scripts/fetch-deps.sh.
 set(EXTERNAL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external")
-foreach(dep SDL SDL_image SDL_mixer SDL_ttf)
+foreach(dep SDL SDL_image SDL_mixer SDL_ttf quill)
     if(NOT EXISTS "${EXTERNAL_DIR}/${dep}/CMakeLists.txt")
         message(FATAL_ERROR "external/${dep} is missing. Run scripts/fetch-deps.sh first.")
     endif()
@@ -67,8 +67,15 @@ force_option(SDLTTF_SAMPLES OFF)
 force_option(SDLTTF_INSTALL OFF)
 add_subdirectory("${EXTERNAL_DIR}/SDL_ttf" SDL_ttf)
 
+# --- quill (header-only async logger, v13.0.0 = the vcpkg version) ------------------------
+force_option(QUILL_BUILD_EXAMPLES OFF)
+force_option(QUILL_BUILD_TESTS OFF)
+force_option(QUILL_BUILD_BENCHMARKS OFF)
+force_option(QUILL_ENABLE_INSTALL OFF)
+add_subdirectory("${EXTERNAL_DIR}/quill" quill)
+
 # --- The application ------------------------------------------------------------------
-set(APP_SOURCES src/main.cpp)
+set(APP_SOURCES src/main.cpp src/logging.cpp)
 if(ANDROID)
     # SDLActivity loads libmain.so and calls SDL_main from it.
     add_library(main SHARED ${APP_SOURCES})
@@ -92,4 +99,9 @@ target_link_libraries(${APP_TARGET} PRIVATE
     SDL3_ttf::SDL3_ttf
     SDL3_mixer::SDL3_mixer
     SDL3_image::SDL3_image
-    SDL3::SDL3)
+    SDL3::SDL3
+    quill::quill)
+if(ANDROID)
+    # quill's AndroidSink writes to logcat via __android_log_print.
+    target_link_libraries(${APP_TARGET} PRIVATE log)
+endif()

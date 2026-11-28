@@ -5,12 +5,15 @@
 //   * SDL3_image  - loads an animated PNG (APNG) with IMG_LoadAnimation
 //   * SDL3_mixer  - looping background music track + a sound effect on every tap
 //   * SDL3_ttf    - renders the HUD text
+//   * quill       - async logging to logcat, with the last few lines also shown in the HUD
+//                   (see logging.hpp)
 //
 // C++26 features:
 //   * std::inplace_vector - fixed-capacity, allocation-free containers (animation frames,
-//                           particles, HUD lines). try_push_back() drops particles when full.
-//   * std::views::concat  - joins the static title lines with the dynamic status lines, and
-//                           joins frame and HUD textures for cleanup.
+//                           particles, HUD lines, log lines). try_push_back() drops particles
+//                           when full.
+//   * std::views::concat  - joins the static title lines, the dynamic status lines and the
+//                           recent log lines for the HUD, and frame and HUD textures for cleanup.
 //   * template for        - expansion statements over a tuple of library types (init/quit),
 //                           over an aggregate (logs every config field), and over a tuple
 //                           of heterogeneous (label, value) pairs (the stats line).
@@ -26,6 +29,8 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <exception>
 #include <format>
 #include <ranges>
 #include <string>
@@ -33,20 +38,27 @@
 #include <tuple>
 #include <utility>
 
+#include "quill/Backend.h"
+
 #include "compat/inplace_vector.hpp"
+#include "logging.hpp"
 
 namespace
 {
 constexpr std::size_t kMaxFrames    = 64;
 constexpr std::size_t kMaxSparkles  = 96;
 constexpr std::size_t kMaxStatus    = 6;
-constexpr std::size_t kMaxHudLines  = 10;
+constexpr std::size_t kMaxHudLines  = 16; // title + status + log lines
 constexpr int         kBurstSize    = 16;
 
 constexpr std::array<std::string_view, 2> kTitleLines{
-    "SDL3 + C++26 on Android",
+    "SDL3 + C++26 + quill on Android",
     "inplace_vector | views::concat | template for",
 };
+
+// Set up in SDL_AppInit before anything else, and kept for the life of the process.
+demo::Logging g_logging;
+quill::Logger* g_log = nullptr;
 
 #if SDL3DEMO_INPLACE_VECTOR_POLYFILL
 constexpr std::string_view kInplaceVectorImpl = "std::inplace_vector: polyfill (libc++ lacks P0843)";
@@ -107,6 +119,8 @@ struct AppState
     std::inplace_vector<Sparkle, kMaxSparkles>     sparkles;
     std::inplace_vector<std::string, kMaxStatus>   status;
     std::inplace_vector<TextLine, kMaxHudLines>    hud;
+    demo::LogLines                                 log_lines; // copy of HudLogSink's buffer
+    std::uint64_t                                  log_seen = 0;
 
     int         anim_w        = 0;
     int         anim_h        = 0;
@@ -160,14 +174,31 @@ struct TtfLib
 using Libraries         = std::tuple<SdlLib, ImageLib, MixerLib, TtfLib>;
 using LibrariesReversed = std::tuple<TtfLib, MixerLib, ImageLib, SdlLib>;
 
+// quill's LOG_* macros declare a static local at each call site. They are kept in plain
+// helper functions rather than inside `template for` bodies, because clang 23's expansion
+// statement support is still partial (see stats_line).
+void log_library(const char* name, int version, bool ok)
+{
+    if (ok) {
+        LOG_INFO(g_log, "{} {}.{}.{} ready", name, SDL_VERSIONNUM_MAJOR(version), SDL_VERSIONNUM_MINOR(version),
+                 SDL_VERSIONNUM_MICRO(version));
+    } else {
+        LOG_ERROR(g_log, "{} {}.{}.{} init FAILED: {}", name, SDL_VERSIONNUM_MAJOR(version),
+                  SDL_VERSIONNUM_MINOR(version), SDL_VERSIONNUM_MICRO(version), SDL_GetError());
+    }
+}
+
+void log_text(std::string_view text)
+{
+    LOG_INFO(g_log, "{}", text);
+}
+
 bool init_libraries()
 {
     bool all_ok = true;
     template for (auto lib : Libraries{}) {
         const bool ok = all_ok && lib.init();
-        const int  v  = lib.version();
-        SDL_Log("%-10s %d.%d.%d  %s", lib.name, SDL_VERSIONNUM_MAJOR(v), SDL_VERSIONNUM_MINOR(v),
-                SDL_VERSIONNUM_MICRO(v), ok ? "ready" : "FAILED");
+        log_library(lib.name, lib.version(), ok);
         all_ok = ok;
     }
     return all_ok;
@@ -184,7 +215,7 @@ void log_config(const AppConfig& cfg)
 {
     std::size_t index = 0;
     template for (const auto& field : cfg) {
-        SDL_Log("config.%s = %s", kConfigFieldNames[index++].data(), std::format("{}", field).c_str());
+        log_text(std::format("config.{} = {}", kConfigFieldNames[index++], field));
     }
 }
 
@@ -236,7 +267,7 @@ void load_animation(AppState& s)
 {
     IMG_Animation* anim = IMG_LoadAnimation(asset_path(kAnimationFile).c_str());
     if (!anim) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "IMG_LoadAnimation(%s) failed: %s", kAnimationFile, SDL_GetError());
+        LOG_ERROR(g_log, "IMG_LoadAnimation({}) failed: {}", kAnimationFile, SDL_GetError());
         return;
     }
 
@@ -248,7 +279,8 @@ void load_animation(AppState& s)
             s.frames.push_back(Frame{tex, static_cast<Uint64>(delay)});
         }
     }
-    SDL_Log("APNG %s: %dx%d, %d frames (kept %zu)", kAnimationFile, anim->w, anim->h, anim->count, s.frames.size());
+    LOG_INFO(g_log, "APNG {}: {}x{}, {} frames (kept {})", kAnimationFile, anim->w, anim->h, anim->count,
+             s.frames.size());
     IMG_FreeAnimation(anim);
     s.frame_started = SDL_GetTicks();
 }
@@ -258,7 +290,7 @@ void load_font(AppState& s, int short_side_px)
     const float pt = std::clamp(static_cast<float>(short_side_px) / 34.0f, 16.0f, 56.0f);
     s.font         = TTF_OpenFont(asset_path(kFontFile).c_str(), pt);
     if (!s.font) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "TTF_OpenFont(%s) failed: %s", kFontFile, SDL_GetError());
+        LOG_ERROR(g_log, "TTF_OpenFont({}) failed: {}", kFontFile, SDL_GetError());
     }
 }
 
@@ -266,32 +298,34 @@ void load_audio(AppState& s)
 {
     s.mixer = MIX_CreateMixerDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, nullptr);
     if (!s.mixer) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "MIX_CreateMixerDevice failed: %s", SDL_GetError());
+        LOG_ERROR(g_log, "MIX_CreateMixerDevice failed: {}", SDL_GetError());
         return;
     }
 
     s.tap = MIX_LoadAudio(s.mixer, asset_path(kTapSoundFile).c_str(), true);
     if (!s.tap) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "MIX_LoadAudio(%s) failed: %s", kTapSoundFile, SDL_GetError());
+        LOG_ERROR(g_log, "MIX_LoadAudio({}) failed: {}", kTapSoundFile, SDL_GetError());
     }
 
     s.music = MIX_LoadAudio(s.mixer, asset_path(kMusicFile).c_str(), true);
     if (!s.music) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "MIX_LoadAudio(%s) failed: %s", kMusicFile, SDL_GetError());
+        LOG_ERROR(g_log, "MIX_LoadAudio({}) failed: {}", kMusicFile, SDL_GetError());
         return;
     }
 
     s.music_track = MIX_CreateTrack(s.mixer);
     if (!s.music_track || !MIX_SetTrackAudio(s.music_track, s.music)) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "music track setup failed: %s", SDL_GetError());
+        LOG_ERROR(g_log, "music track setup failed: {}", SDL_GetError());
         return;
     }
     MIX_SetTrackGain(s.music_track, s.cfg.music_gain);
 
     const SDL_PropertiesID options = SDL_CreateProperties();
     SDL_SetNumberProperty(options, MIX_PROP_PLAY_LOOPS_NUMBER, -1); // loop forever
-    if (!MIX_PlayTrack(s.music_track, options)) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "MIX_PlayTrack failed: %s", SDL_GetError());
+    if (MIX_PlayTrack(s.music_track, options)) {
+        LOG_INFO(g_log, "music: {} looping at gain {}", kMusicFile, s.cfg.music_gain);
+    } else {
+        LOG_ERROR(g_log, "MIX_PlayTrack failed: {}", SDL_GetError());
     }
     SDL_DestroyProperties(options);
 }
@@ -315,6 +349,8 @@ void spawn_burst(AppState& s, float x, float y)
     if (s.mixer && s.tap) {
         MIX_PlayAudio(s.mixer, s.tap);
     }
+    LOG_INFO(g_log, "tap #{} at ({:.0f}, {:.0f}): {} sparkles, {} dropped", s.taps, x, y, s.sparkles.size(),
+             s.dropped);
     s.hud_dirty = true;
 }
 
@@ -325,6 +361,11 @@ void rebuild_hud(AppState& s)
         SDL_DestroyTexture(line.texture);
     }
     s.hud.clear();
+
+    s.log_lines.clear();
+    if (g_logging.hud) {
+        s.log_seen = g_logging.hud->snapshot(s.log_lines);
+    }
     if (!s.font) {
         return;
     }
@@ -334,14 +375,24 @@ void rebuild_hud(AppState& s)
     s.status.push_back(std::format("APNG: {} frames, {}x{}", s.frames.size(), s.anim_w, s.anim_h));
     s.status.push_back(std::format("sparkles: {}/{} (dropped {})", s.sparkles.size(), s.sparkles.capacity(), s.dropped));
     s.status.push_back(std::string{kInplaceVectorImpl});
+    s.status.push_back(std::format("quill {}.{}.{}: {} lines logged, latest below", quill::VersionMajor,
+                                   quill::VersionMinor, quill::VersionPatch, s.log_seen));
     s.status.push_back("tap the screen!");
 
-    constexpr SDL_Color color{236, 240, 255, 255};
-    const auto as_view = [](const std::string& str) { return std::string_view{str}; };
+    constexpr SDL_Color text_color{236, 240, 255, 255};
+    constexpr SDL_Color log_color{150, 220, 170, 255};
+    const std::size_t   first_log_line = kTitleLines.size() + s.status.size();
+    const auto          as_view = [](const std::string& str) { return std::string_view{str}; };
 
-    for (const std::string_view text : std::views::concat(kTitleLines, s.status | std::views::transform(as_view))) {
+    std::size_t index = 0;
+    for (const std::string_view text : std::views::concat(kTitleLines, s.status | std::views::transform(as_view),
+                                                          s.log_lines | std::views::transform(as_view))) {
         if (s.hud.size() == s.hud.capacity()) {
             break;
+        }
+        const SDL_Color color = index++ >= first_log_line ? log_color : text_color;
+        if (text.empty()) {
+            continue;
         }
         SDL_Surface* surface = TTF_RenderText_Blended(s.font, text.data(), text.size(), color);
         if (!surface) {
@@ -362,6 +413,11 @@ void update(AppState& s, Uint64 now, float dt)
         s.fps_frames = 0;
         s.fps_timer  = now;
         s.hud_dirty  = true;
+    }
+
+    // quill's backend thread has written new lines: redraw the log panel.
+    if (g_logging.hud && g_logging.hud->total() != s.log_seen) {
+        s.hud_dirty = true;
     }
 
     if (!s.frames.empty() && now - s.frame_started >= s.frames[s.current_frame].delay_ms) {
@@ -443,8 +499,17 @@ void render(AppState& s, Uint64 now)
 SDL_AppResult SDL_AppInit(void** appstate, int, char**)
 {
     SDL_SetAppMetadata("SDL3 C++26 Demo", "1.0", "com.example.sdl3demo");
+
+    try {
+        g_logging = demo::init_logging();
+        g_log     = g_logging.logger;
+    } catch (const std::exception& e) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "quill setup failed: %s", e.what());
+        return SDL_APP_FAILURE;
+    }
+    LOG_INFO(g_log, "quill {}.{}.{} backend running", quill::VersionMajor, quill::VersionMinor, quill::VersionPatch);
+
     if (!init_libraries()) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "library init failed: %s", SDL_GetError());
         return SDL_APP_FAILURE;
     }
 
@@ -454,7 +519,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int, char**)
 
     if (!SDL_CreateWindowAndRenderer("SDL3 C++26 Demo", s->cfg.window_w, s->cfg.window_h,
                                      SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, &s->window, &s->renderer)) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "SDL_CreateWindowAndRenderer failed: %s", SDL_GetError());
+        LOG_ERROR(g_log, "SDL_CreateWindowAndRenderer failed: {}", SDL_GetError());
         return SDL_APP_FAILURE;
     }
     SDL_SetRenderVSync(s->renderer, s->cfg.vsync ? 1 : 0);
@@ -519,7 +584,12 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event)
 
 void SDL_AppQuit(void* appstate, SDL_AppResult)
 {
+    // The quill backend is left running: Android may run SDL_AppInit again in this process,
+    // and quill's atexit handler flushes and stops it when the process exits.
     if (auto* s = static_cast<AppState*>(appstate)) {
+        if (g_log) {
+            LOG_INFO(g_log, "quit after {} taps", s->taps);
+        }
         // One loop over two different containers.
         for (SDL_Texture* tex : std::views::concat(s->frames | std::views::transform(&Frame::texture),
                                                    s->hud | std::views::transform(&TextLine::texture))) {

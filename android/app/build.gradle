@@ -2,9 +2,9 @@ plugins {
     id 'com.android.application'
 }
 
-// Overridable from the command line, e.g. -Pabis=arm64-v8a,x86_64 -PminSdk=26 -PndkVersion=...
+// Overridable from the command line, e.g. -Pabis=arm64-v8a,x86_64 -PminSdk=28 -PndkVersion=...
 def abiList = (project.findProperty('abis') ?: 'arm64-v8a').toString().split(',').collect { it.trim() }
-def minApi = (project.findProperty('minSdk') ?: '26').toString().toInteger()
+def minApi = (project.findProperty('minSdk') ?: '28').toString().toInteger()
 
 android {
     namespace = 'com.example.sdl3demo'

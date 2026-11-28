@@ -6,15 +6,24 @@ A small SDL3 app for Android, written in C++26 and built into an APK by GitHub A
 - **SDL3_image**: loads an animated PNG (APNG) with `IMG_LoadAnimation`
 - **SDL3_mixer**: plays looping background music, plus a sound effect on every tap
 - **SDL3_ttf**: renders the on-screen HUD text
+- **quill 13.0.0** (the vcpkg version): asynchronous logging (`src/logging.*`). Messages go to logcat through quill's `AndroidSink` (tag `sdl3demo`). A small custom sink keeps the last 6 formatted lines, and the HUD shows them, so you can watch quill work without `adb`.
 
-The app shows a rotating APNG spinner. Tap the screen to get a particle burst and a sound. The HUD shows live stats.
+The app shows a rotating APNG spinner. Tap the screen to get a particle burst, a sound and a log line. The HUD shows live stats and recent log output.
+
+### quill on Android
+
+- `quill::Backend::start()` runs in `std::call_once`, so the second `SDL_AppInit` Android can trigger in the same process is safe. The backend is never stopped explicitly; quill's `atexit` handler flushes it.
+- `BackendOptions::check_backend_singleton_instance` is turned off. Its POSIX implementation uses a lock file under `/tmp`, which Android apps don't have.
+- `error_notifier` sends quill's internal errors to `SDL_LogError`, because the default writes to stderr, which goes nowhere on Android.
+- The logger uses `ClockSourceType::System`, as quill's README recommends for Android.
+- quill's `LOG_*` macros declare a `static constexpr` local per call site. The app keeps them out of `template for` bodies and calls plain helper functions there, given clang 23's partial support.
 
 ## C++26 features used (`src/main.cpp`)
 
 | Feature | Where |
 |---|---|
 | `std::inplace_vector` | Animation frames, particles, status strings and HUD textures, all with fixed capacity. When the particle container is full, `try_push_back` drops new particles. |
-| `std::views::concat` | Joins the constant title lines with the dynamic status lines for the HUD. Also joins the frame textures and HUD textures into one cleanup loop. |
+| `std::views::concat` | Joins three ranges for the HUD: the constant title lines, the dynamic status lines and the recent quill log lines. Also joins the frame textures and HUD textures into one cleanup loop. |
 | `template for` | Expands over a `std::tuple` of library types to init and quit SDL/IMG/MIX/TTF. Also destructures the `AppConfig` aggregate to log each field, and walks a tuple of heterogeneous `(label, value)` pairs to build the stats line. |
 
 ## Toolchain
@@ -36,7 +45,7 @@ Feature status as of LLVM 23:
 
 ## Getting the APK
 
-Every successful push to `main` publishes the APK as the **`latest` release**. The previous `latest` release and tag are replaced each time. Download `sdl3-cpp26-demo-<sha>.apk` from the repository's Releases page, or from your phone's browser at `https://github.com/<owner>/<repo>/releases/latest`, and install it. The APK is arm64-v8a and needs Android 8.0 (API 26) or newer.
+Every successful push to `main` publishes the APK as the **`latest` release**. The previous `latest` release and tag are replaced each time. Download `sdl3-cpp26-demo-<sha>.apk` from the repository's Releases page, or from your phone's browser at `https://github.com/<owner>/<repo>/releases/latest`, and install it. The APK is arm64-v8a only (64-bit ARM) and needs Android 9 (API 28) or newer.
 
 Pushes to other branches and pull requests also build the APK but don't publish it. Get it from the `sdl3-cpp26-demo-apk` artifact on the workflow run page.
 
@@ -45,7 +54,7 @@ The APK is signed with the CI runner's throwaway debug key. Each run uses a diff
 ## Building locally (optional)
 
 ```sh
-scripts/fetch-deps.sh                 # clones SDL3 + satellites into external/
+scripts/fetch-deps.sh                 # clones SDL3 + satellites and quill into external/
 python3 scripts/gen_assets.py         # writes APNG/WAV/font into android/app/src/main/assets
 ```
 
